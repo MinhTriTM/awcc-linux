@@ -12,20 +12,20 @@ use gpui::{
 };
 use std::path::PathBuf;
 
-// Bảng màu chuẩn AWCC 6.x Dark Obsidian & Neon
-const BG_ROOT: u32 = 0x090C12;
-const BG_RAIL: u32 = 0x0E131D;
-const BG_PANEL: u32 = 0x131926;
-const BG_CARD: u32 = 0x182032;
-const BORDER_DIM: u32 = 0x243047;
-const ACCENT_CYAN: u32 = 0x00E5FF;
-const ACCENT_BLUE: u32 = 0x2979FF;
-const ACCENT_PURPLE: u32 = 0xB388FF;
-const ACCENT_GREEN: u32 = 0x00E676;
-const ACCENT_ORANGE: u32 = 0xFF9100;
-const ACCENT_RED: u32 = 0xFF1744;
-const TEXT_BRIGHT: u32 = 0xF0F4FC;
-const TEXT_MUTED: u32 = 0x7E90B0;
+// Bảng màu chuẩn 100% đối chiếu từ AWCC 6.x Obsidian Carbon & Neon
+const BG_ROOT: u32 = 0x0C0C0D;      // color_global_panel / color_splash_screen
+const BG_RAIL: u32 = 0x1E1E1E;      // shade_color1
+const BG_PANEL: u32 = 0x222222;     // shade_color20
+const BG_CARD: u32 = 0x262626;      // shade_color22 / shade_color_Gray15
+const BORDER_DIM: u32 = 0x3D4043;   // shade_color2 / shade_color16
+const ACCENT_CYAN: u32 = 0x00FFFF;  // color_system
+const ACCENT_BLUE: u32 = 0x5CACDF;  // color_blue
+const ACCENT_PURPLE: u32 = 0xEB00FF; // color_pink
+const ACCENT_GREEN: u32 = 0x9AC767; // color_game
+const ACCENT_ORANGE: u32 = 0xFFE600; // shade_color10
+const ACCENT_RED: u32 = 0xCE1126;   // color_red_dark
+const TEXT_BRIGHT: u32 = 0xFFFFFF;  // shade_color6
+const TEXT_MUTED: u32 = 0xBDBDBD;   // shade_color3
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
