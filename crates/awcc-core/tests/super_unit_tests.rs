@@ -308,3 +308,54 @@ fn cross_platform_windows_wmi_backend_and_platform_detection() {
     assert_eq!(win_backend.fan_speed_percent, 85);
     assert!(win_backend.set_fan_speed_percent(105).is_err());
 }
+
+// ============================================================================
+// 6. PER-KEY RGB, TELEMETRY HISTORY, AUDIO/DOLBY & OVERLAY HUD TESTS
+// ============================================================================
+
+#[test]
+fn per_key_rgb_cluster_and_hid_batch_encoding() {
+    use awcc_core::per_key::PerKeyMap;
+    let mut map = PerKeyMap::new();
+    map.set_gaming_cluster(RgbColor::new(0, 255, 255), RgbColor::new(235, 0, 255));
+    assert_eq!(map.keys.len(), 8); // 4 WASD + 4 Arrows
+    let pkts = map.encode_hid_packets();
+    assert_eq!(pkts.len(), 2); // 7 phím gói 1 + 1 phím gói 2
+    assert_eq!(pkts[0][1], 0x25);
+    assert_eq!(pkts[0][3], 7);
+    assert_eq!(pkts[1][3], 1);
+}
+
+#[test]
+fn telemetry_history_ring_buffer_stats() {
+    use awcc_core::backend::Telemetry;
+    use awcc_core::history::TelemetryHistory;
+    let mut hist = TelemetryHistory::new(3);
+    for (cpu, gpu) in [(50, 40), (60, 50), (80, 60), (70, 70)] {
+        hist.push(Telemetry {
+            cpu_temp_c: cpu,
+            gpu_temp_c: gpu,
+            cpu_fan_rpm: 3000,
+            gpu_fan_rpm: 2800,
+            battery_percent: 80,
+        });
+    }
+    assert_eq!(hist.samples().len(), 3); // Đẩy mẫu cũ nhất (50, 40) ra ngoài
+    assert_eq!(hist.max_cpu_temp(), 80);
+    assert_eq!(hist.avg_gpu_temp(), 60); // (50 + 60 + 70) / 3
+}
+
+#[test]
+fn audio_dolby_eq_and_overlay_hud_validation() {
+    use awcc_core::audio::{AudioConfig, AudioPreset};
+    use awcc_core::overlay::{OverlayConfig, OverlayPosition};
+
+    assert!(AudioConfig::new(AudioPreset::Game, [2, 1, 0, 2, 3]).is_ok());
+    assert!(AudioConfig::new(AudioPreset::Music, [13, 0, 0, 0, 0]).is_err());
+
+    let mut hud = OverlayConfig::default();
+    hud.position = OverlayPosition::BottomLeft;
+    assert!(hud.set_opacity(70).is_ok());
+    assert!(hud.set_opacity(10).is_err());
+    assert!(hud.set_opacity(101).is_err());
+}

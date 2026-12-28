@@ -3,7 +3,9 @@
 //! mà không cần nhúng tài sản độc quyền vào mã nguồn mở.
 
 use awcc_core::alienfx::{AlienFxCommand, AlienFxEffect, AlienFxZone, RgbColor};
+use awcc_core::audio::{AudioConfig, AudioPreset};
 use awcc_core::backend::{AwccController, HardwareBackend, MockBackend};
+use awcc_core::overlay::{OverlayConfig, OverlayPosition};
 use awcc_core::profiles::{GameProfile, ProfileStore};
 use awcc_core::thermal::{FanCurve, ThermalProfile};
 use gpui::{
@@ -32,6 +34,8 @@ enum ActiveTab {
     Dashboard,
     Thermal,
     AlienFx,
+    Audio,
+    Overlay,
     Games,
 }
 
@@ -53,6 +57,8 @@ struct AwccApp {
     selected_zone: AlienFxZone,
     selected_effect: AlienFxEffect,
     selected_color: RgbColor,
+    audio_config: AudioConfig,
+    overlay_config: OverlayConfig,
     status_message: SharedString,
 }
 
@@ -105,7 +111,9 @@ impl AwccApp {
             selected_zone: AlienFxZone::All,
             selected_effect: AlienFxEffect::Static,
             selected_color: RgbColor::new(0, 229, 255),
-            status_message: "AWCC Linux Ready • Clean-Room Core v0.1.0".into(),
+            audio_config: AudioConfig::default(),
+            overlay_config: OverlayConfig::default(),
+            status_message: "AWCC Open-Source Ready • 6 Modules Active (Windows + Linux)".into(),
         }
     }
 
@@ -166,6 +174,8 @@ impl AwccApp {
             (ActiveTab::Dashboard, "DASH", "Dashboard"),
             (ActiveTab::Thermal, "FAN", "Thermal"),
             (ActiveTab::AlienFx, "FX", "AlienFX"),
+            (ActiveTab::Audio, "AUDIO", "Dolby"),
+            (ActiveTab::Overlay, "HUD", "Overlay"),
             (ActiveTab::Games, "GAME", "Library"),
         ];
 
@@ -621,6 +631,191 @@ impl AwccApp {
             )
     }
 
+    fn render_audio(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let presets = [
+            (AudioPreset::Game, "GAME", [2, 1, 0, 2, 3]),
+            (AudioPreset::Movie, "MOVIE", [3, 2, 0, 1, 2]),
+            (AudioPreset::Music, "MUSIC", [1, 2, 1, 2, 2]),
+            (AudioPreset::Voice, "VOICE", [-2, 0, 4, 3, 0]),
+            (AudioPreset::Dynamic, "DYNAMIC", [1, 1, 1, 1, 1]),
+            (AudioPreset::Off, "OFF", [0, 0, 0, 0, 0]),
+        ];
+        let bands = ["60Hz", "230Hz", "910Hz", "3.6kHz", "14kHz"];
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(ACCENT_CYAN))
+                    .child("DOLBY / AUDIO PROFILES & 5-BAND EQ"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .children(presets.into_iter().map(|(p, label, eq)| {
+                        let active = self.audio_config.preset == p;
+                        div()
+                            .id(SharedString::from(label))
+                            .px_4()
+                            .py_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(if active { rgb(ACCENT_CYAN) } else { rgb(BORDER_DIM) })
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(if active { rgb(ACCENT_CYAN) } else { rgb(TEXT_BRIGHT) })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Ok(cfg) = AudioConfig::new(p, eq) {
+                                    this.audio_config = cfg;
+                                    this.status_message =
+                                        format!("Audio Preset → {:?} • EQ: {:?}", p, eq).into();
+                                    cx.notify();
+                                }
+                            }))
+                            .child(label)
+                    })),
+            )
+            .child(
+                div()
+                    .p_5()
+                    .rounded_lg()
+                    .bg(rgb(BG_CARD))
+                    .border_1()
+                    .border_color(rgb(BORDER_DIM))
+                    .flex()
+                    .flex_row()
+                    .items_end()
+                    .gap_6()
+                    .h(px(200.0))
+                    .children(bands.iter().enumerate().map(|(i, label)| {
+                        let db = self.audio_config.eq_bands_db[i];
+                        let h = ((db as f32 + 12.0) * 5.0).max(12.0);
+                        div()
+                            .flex_1()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(ACCENT_CYAN))
+                                    .child(format!("{:+} dB", db)),
+                            )
+                            .child(div().w(px(36.0)).h(px(h)).rounded_t_sm().bg(rgb(ACCENT_PURPLE)))
+                            .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(*label))
+                    })),
+            )
+    }
+
+    fn render_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let positions = [
+            (OverlayPosition::TopLeft, "Top-Left"),
+            (OverlayPosition::TopRight, "Top-Right"),
+            (OverlayPosition::BottomLeft, "Bottom-Left"),
+            (OverlayPosition::BottomRight, "Bottom-Right"),
+        ];
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(ACCENT_CYAN))
+                    .child("IN-GAME HUD OVERLAY (AWCC OVERLAY)"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .gap_3()
+                    .child(
+                        div()
+                            .id("toggle-hud")
+                            .px_4()
+                            .py_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(if self.overlay_config.enabled {
+                                rgb(ACCENT_GREEN)
+                            } else {
+                                rgb(BG_CARD)
+                            })
+                            .text_xs()
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(if self.overlay_config.enabled {
+                                rgb(BG_ROOT)
+                            } else {
+                                rgb(TEXT_BRIGHT)
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.overlay_config.enabled = !this.overlay_config.enabled;
+                                this.status_message = format!(
+                                    "In-Game Overlay: {}",
+                                    if this.overlay_config.enabled { "BẬT" } else { "TẮT" }
+                                )
+                                .into();
+                                cx.notify();
+                            }))
+                            .child(if self.overlay_config.enabled {
+                                "HUD: ENABLED"
+                            } else {
+                                "HUD: DISABLED"
+                            }),
+                    )
+                    .children(positions.into_iter().map(|(pos, label)| {
+                        let active = self.overlay_config.position == pos;
+                        div()
+                            .id(SharedString::from(label))
+                            .px_4()
+                            .py_2()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(if active { rgb(ACCENT_CYAN) } else { rgb(BORDER_DIM) })
+                            .text_xs()
+                            .text_color(if active { rgb(ACCENT_CYAN) } else { rgb(TEXT_BRIGHT) })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.overlay_config.position = pos;
+                                this.status_message =
+                                    format!("Vị trí HUD Overlay → {:?}", pos).into();
+                                cx.notify();
+                            }))
+                            .child(label)
+                    })),
+            )
+            .child(
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(BG_CARD))
+                    .border_1()
+                    .border_color(rgb(BORDER_DIM))
+                    .text_sm()
+                    .text_color(rgb(TEXT_MUTED))
+                    .child(format!(
+                        "Preview: [CPU {}°C | GPU {}°C | FAN {} RPM | 144 FPS] • Vị trí: {:?} • Opacity: {}%",
+                        self.controller.backend.telemetry.cpu_temp_c,
+                        self.controller.backend.telemetry.gpu_temp_c,
+                        self.controller.backend.telemetry.cpu_fan_rpm,
+                        self.overlay_config.position,
+                        self.overlay_config.opacity_percent
+                    )),
+            )
+    }
+
     fn render_games(&self) -> impl IntoElement {
         div()
             .flex()
@@ -685,6 +880,8 @@ impl Render for AwccApp {
             ActiveTab::Dashboard => self.render_dashboard(cx).into_any_element(),
             ActiveTab::Thermal => self.render_thermal().into_any_element(),
             ActiveTab::AlienFx => self.render_alienfx(cx).into_any_element(),
+            ActiveTab::Audio => self.render_audio(cx).into_any_element(),
+            ActiveTab::Overlay => self.render_overlay(cx).into_any_element(),
             ActiveTab::Games => self.render_games().into_any_element(),
         };
 
