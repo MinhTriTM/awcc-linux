@@ -1,30 +1,33 @@
-//! Giao diện đồ họa `awcc-gui` — thiết kế theo bố cục chuẩn AWCC 6.x bằng Rust + GPUI 0.3.0.
-//! Tự động nạp logo/asset cục bộ từ thư mục cài đặt AWCC (Windows) hoặc `~/.config/awcc-linux/assets/` (Linux)
-//! mà không cần nhúng tài sản độc quyền vào mã nguồn mở.
+//! Giao diện `awcc-gui` — AWCC 6.x Fidelity Edition bằng Rust + GPUI 0.3.0.
+//! Sử dụng bảng màu chuẩn từ `Colors.xaml`, đồng hồ tròn Radial Gauges vẽ vector (`gpui::canvas`),
+//! đồ thị đường Fan Curve vector, nạp trực tiếp logo cục bộ và hỗ trợ đa nền tảng Windows + Linux.
 
 use awcc_core::alienfx::{AlienFxCommand, AlienFxEffect, AlienFxZone, RgbColor};
 use awcc_core::audio::{AudioConfig, AudioPreset};
 use awcc_core::backend::{AwccController, HardwareBackend, MockBackend};
 use awcc_core::overlay::{OverlayConfig, OverlayPosition};
+use awcc_core::per_key::PerKeyMap;
 use awcc_core::profiles::{GameProfile, ProfileStore};
 use awcc_core::thermal::{FanCurve, ThermalProfile};
 use gpui::{
-    div, img, prelude::*, px, rgb, size, App, Bounds, Context, SharedString, Window, WindowBounds,
-    WindowOptions,
+    canvas, div, img, point, prelude::*, px, rgb, size, App, Bounds, Context, PathBuilder,
+    SharedString, Window, WindowBounds, WindowOptions,
 };
+use std::f32::consts::PI;
 use std::path::PathBuf;
 
-// Bảng màu chuẩn 100% đối chiếu từ AWCC 6.x Obsidian Carbon & Neon
-const BG_ROOT: u32 = 0x0C0C0D;      // color_global_panel / color_splash_screen
+// Bảng màu chuẩn 100% đối chiếu từ AWCC 6.x `Colors.xaml`
+const BG_ROOT: u32 = 0x0C0C0D;      // color_global_panel
 const BG_RAIL: u32 = 0x1E1E1E;      // shade_color1
 const BG_PANEL: u32 = 0x222222;     // shade_color20
-const BG_CARD: u32 = 0x262626;      // shade_color22 / shade_color_Gray15
-const BORDER_DIM: u32 = 0x3D4043;   // shade_color2 / shade_color16
+const BG_CARD: u32 = 0x262626;      // shade_color22
+const BG_CARD_HOVER: u32 = 0x2D2D2D; // shade_color15
+const BORDER_DIM: u32 = 0x3D4043;   // shade_color2
 const ACCENT_CYAN: u32 = 0x00FFFF;  // color_system
 const ACCENT_BLUE: u32 = 0x5CACDF;  // color_blue
 const ACCENT_PURPLE: u32 = 0xEB00FF; // color_pink
 const ACCENT_GREEN: u32 = 0x9AC767; // color_game
-const ACCENT_ORANGE: u32 = 0xFFE600; // shade_color10
+const ACCENT_YELLOW: u32 = 0xFFE600; // shade_color10
 const ACCENT_RED: u32 = 0xCE1126;   // color_red_dark
 const TEXT_BRIGHT: u32 = 0xFFFFFF;  // shade_color6
 const TEXT_MUTED: u32 = 0xBDBDBD;   // shade_color3
@@ -39,13 +42,120 @@ enum ActiveTab {
     Games,
 }
 
-/// Tìm đường dẫn logo cục bộ (ưu tiên thư mục AWCC cài sẵn trên Windows hoặc `~/.config/awcc-linux/assets/`).
 fn find_local_logo() -> Option<PathBuf> {
     let candidates = [
+        PathBuf::from(r"D:\Projects\awcc-opens\awcc-origin\extracted\assets\AWCC\Assets\alien_head_light.png"),
         PathBuf::from(r"C:\Program Files\Alienware\Alienware Command Center\AWCC\Assets\alien_head_light.png"),
         PathBuf::from(r"C:\Program Files\Alienware\Alienware Command Center\AWCC\Assets\StoreLogo.png"),
     ];
     candidates.into_iter().find(|p| p.exists())
+}
+
+/// Vẽ đồng hồ tròn Radial Gauge 270° chuẩn AWCC 6.x bằng `gpui::canvas` + `PathBuilder`.
+fn render_radial_gauge(
+    title: &str,
+    value_text: String,
+    unit: &str,
+    ratio: f32,
+    accent: u32,
+) -> impl IntoElement {
+    let clamped = ratio.clamp(0.02, 1.0);
+    let title_s = SharedString::from(title.to_string());
+    let unit_s = SharedString::from(unit.to_string());
+
+    div()
+        .w(px(164.0))
+        .h(px(178.0))
+        .p_3()
+        .rounded_lg()
+        .bg(rgb(BG_CARD))
+        .border_1()
+        .border_color(rgb(BORDER_DIM))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .relative()
+                .w(px(124.0))
+                .h(px(124.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, window, _| {
+                            let cx = bounds.origin.x + bounds.size.width / 2.0;
+                            let cy = bounds.origin.y + bounds.size.height / 2.0;
+                            let r = px(50.0);
+                            let start_deg = 135.0_f32;
+                            let sweep_deg = 270.0_f32;
+
+                            // Vẽ vòng nền xám (track)
+                            let mut bg_builder = PathBuilder::stroke(px(8.0));
+                            let steps = 40;
+                            for i in 0..=steps {
+                                let angle = (start_deg + sweep_deg * (i as f32 / steps as f32))
+                                    * PI
+                                    / 180.0;
+                                let pt = point(cx + r * angle.cos(), cy + r * angle.sin());
+                                if i == 0 {
+                                    bg_builder.move_to(pt);
+                                } else {
+                                    bg_builder.line_to(pt);
+                                }
+                            }
+                            if let Ok(path) = bg_builder.build() {
+                                window.paint_path(path, rgb(BORDER_DIM));
+                            }
+
+                            // Vẽ cung tiến độ neon (progress arc)
+                            let mut fg_builder = PathBuilder::stroke(px(8.0));
+                            let fg_steps = ((steps as f32) * clamped).max(2.0) as usize;
+                            for i in 0..=fg_steps {
+                                let angle = (start_deg
+                                    + sweep_deg * clamped * (i as f32 / fg_steps as f32))
+                                    * PI
+                                    / 180.0;
+                                let pt = point(cx + r * angle.cos(), cy + r * angle.sin());
+                                if i == 0 {
+                                    fg_builder.move_to(pt);
+                                } else {
+                                    fg_builder.line_to(pt);
+                                }
+                            }
+                            if let Ok(path) = fg_builder.build() {
+                                window.paint_path(path, rgb(accent));
+                            }
+                        },
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(gpui::FontWeight::BOLD)
+                                .text_color(rgb(TEXT_BRIGHT))
+                                .child(value_text),
+                        )
+                        .child(div().text_xs().text_color(rgb(accent)).child(unit_s)),
+                ),
+        )
+        .child(
+            div()
+                .text_xs()
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(TEXT_MUTED))
+                .child(title_s),
+        )
 }
 
 struct AwccApp {
@@ -57,6 +167,7 @@ struct AwccApp {
     selected_zone: AlienFxZone,
     selected_effect: AlienFxEffect,
     selected_color: RgbColor,
+    per_key: PerKeyMap,
     audio_config: AudioConfig,
     overlay_config: OverlayConfig,
     status_message: SharedString,
@@ -71,7 +182,7 @@ impl AwccApp {
             thermal_profile: ThermalProfile::FullSpeed,
             lighting: AlienFxCommand::new(
                 AlienFxZone::All,
-                RgbColor::new(0, 229, 255),
+                RgbColor::new(0, 255, 255),
                 AlienFxEffect::Pulse,
                 100,
             )
@@ -83,7 +194,7 @@ impl AwccApp {
             thermal_profile: ThermalProfile::Performance,
             lighting: AlienFxCommand::new(
                 AlienFxZone::Keyboard,
-                RgbColor::new(255, 145, 0),
+                RgbColor::new(255, 230, 0),
                 AlienFxEffect::Static,
                 90,
             )
@@ -95,12 +206,15 @@ impl AwccApp {
             thermal_profile: ThermalProfile::Performance,
             lighting: AlienFxCommand::new(
                 AlienFxZone::All,
-                RgbColor::new(255, 23, 68),
+                RgbColor::new(206, 17, 38),
                 AlienFxEffect::Static,
                 100,
             )
             .ok(),
         });
+
+        let mut per_key = PerKeyMap::new();
+        per_key.set_gaming_cluster(RgbColor::new(0, 255, 255), RgbColor::new(235, 0, 255));
 
         Self {
             tab: ActiveTab::Dashboard,
@@ -110,28 +224,31 @@ impl AwccApp {
             store,
             selected_zone: AlienFxZone::All,
             selected_effect: AlienFxEffect::Static,
-            selected_color: RgbColor::new(0, 229, 255),
+            selected_color: RgbColor::new(0, 255, 255),
+            per_key,
             audio_config: AudioConfig::default(),
             overlay_config: OverlayConfig::default(),
-            status_message: "AWCC Open-Source Ready • 6 Modules Active (Windows + Linux)".into(),
+            status_message: "AWCC 6.x Open-Source • Rust + GPUI • Cross-Platform (Windows + Linux)"
+                .into(),
         }
     }
 
     fn set_profile(&mut self, profile: ThermalProfile, cx: &mut Context<Self>) {
         if self.controller.backend.set_thermal_profile(profile).is_ok() {
-            // Cập nhật RPM mô phỏng theo profile để UI phản hồi sống động
-            let (cpu_rpm, gpu_rpm) = match profile {
-                ThermalProfile::BatterySaver => (1600, 1400),
-                ThermalProfile::Quiet => (2100, 1900),
-                ThermalProfile::Balanced => (2800, 2600),
-                ThermalProfile::Performance => (3900, 3700),
-                ThermalProfile::FullSpeed => (5200, 5000),
-                ThermalProfile::Custom => (3400, 3200),
+            let (cpu_rpm, gpu_rpm, cpu_t, gpu_t) = match profile {
+                ThermalProfile::BatterySaver => (1600, 1400, 46, 42),
+                ThermalProfile::Quiet => (2100, 1900, 52, 47),
+                ThermalProfile::Balanced => (2800, 2600, 58, 52),
+                ThermalProfile::Performance => (3900, 3700, 68, 62),
+                ThermalProfile::FullSpeed => (5200, 5000, 64, 58),
+                ThermalProfile::Custom => (3400, 3200, 60, 55),
             };
             self.controller.backend.telemetry.cpu_fan_rpm = cpu_rpm;
             self.controller.backend.telemetry.gpu_fan_rpm = gpu_rpm;
+            self.controller.backend.telemetry.cpu_temp_c = cpu_t;
+            self.controller.backend.telemetry.gpu_temp_c = gpu_t;
             self.status_message = format!(
-                "Profile → {:?} (sysfs: {}) • Quạt: {} / {} RPM",
+                "Active Preset → {:?} (sysfs: {}) • Fan: {} / {} RPM",
                 profile,
                 profile.to_platform_profile(),
                 cpu_rpm,
@@ -150,8 +267,10 @@ impl AwccApp {
             100,
         ) {
             if self.controller.apply_alienfx(&cmd).is_ok() {
+                self.per_key
+                    .set_gaming_cluster(self.selected_color, RgbColor::new(235, 0, 255));
                 self.status_message = format!(
-                    "AlienFX HID Applied • Zone: {:?} • Color: {} • Effect: {:?}",
+                    "AlienFX Applied • Zone: {:?} • Color: {} • Effect: {:?}",
                     self.selected_zone,
                     self.selected_color.to_hex(),
                     self.selected_effect
@@ -168,19 +287,18 @@ impl AwccApp {
             | (self.selected_color.b as u32)
     }
 
-    /// Thanh điều hướng dọc mỏng bên trái giống AWCC 6.x (nạp logo cục bộ nếu có).
     fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let items = [
-            (ActiveTab::Dashboard, "DASH", "Dashboard"),
-            (ActiveTab::Thermal, "FAN", "Thermal"),
-            (ActiveTab::AlienFx, "FX", "AlienFX"),
-            (ActiveTab::Audio, "AUDIO", "Dolby"),
-            (ActiveTab::Overlay, "HUD", "Overlay"),
-            (ActiveTab::Games, "GAME", "Library"),
+            (ActiveTab::Dashboard, "◈", "HOME"),
+            (ActiveTab::Thermal, "◎", "PERF"),
+            (ActiveTab::AlienFx, "✦", "FX"),
+            (ActiveTab::Audio, "♪", "AUDIO"),
+            (ActiveTab::Overlay, "▣", "HUD"),
+            (ActiveTab::Games, "▤", "GAMES"),
         ];
 
         let mut rail = div()
-            .w(px(84.0))
+            .w(px(74.0))
             .h_full()
             .bg(rgb(BG_RAIL))
             .border_r_1()
@@ -188,16 +306,15 @@ impl AwccApp {
             .flex()
             .flex_col()
             .items_center()
-            .py_5()
-            .gap_4();
+            .py_4()
+            .gap_3();
 
-        // Logo đầu Alienware (tự nạp từ máy cá nhân nếu có)
         let logo_box = if let Some(ref path) = self.logo_path {
             div()
                 .w(px(46.0))
                 .h(px(46.0))
-                .rounded_lg()
-                .bg(rgb(BG_CARD))
+                .rounded_md()
+                .bg(rgb(BG_ROOT))
                 .border_1()
                 .border_color(rgb(ACCENT_CYAN))
                 .flex()
@@ -208,8 +325,8 @@ impl AwccApp {
             div()
                 .w(px(46.0))
                 .h(px(46.0))
-                .rounded_lg()
-                .bg(rgb(BG_CARD))
+                .rounded_md()
+                .bg(rgb(BG_ROOT))
                 .border_1()
                 .border_color(rgb(ACCENT_CYAN))
                 .flex()
@@ -221,18 +338,21 @@ impl AwccApp {
                 .child("AW")
         };
 
-        rail = rail.child(logo_box).child(div().h(px(1.0)).w(px(48.0)).bg(rgb(BORDER_DIM)));
+        rail = rail
+            .child(logo_box)
+            .child(div().h(px(1.0)).w(px(44.0)).bg(rgb(BORDER_DIM)));
 
-        for (tab, short, label) in items {
+        for (tab, glyph, label) in items {
             let active = self.tab == tab;
             rail = rail.child(
                 div()
                     .id(SharedString::from(label))
-                    .w(px(64.0))
-                    .py_3()
-                    .rounded_lg()
+                    .w(px(58.0))
+                    .py_2()
+                    .rounded_md()
                     .cursor_pointer()
                     .bg(if active { rgb(BG_CARD) } else { rgb(BG_RAIL) })
+                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                     .border_l_2()
                     .border_color(if active { rgb(ACCENT_CYAN) } else { rgb(BG_RAIL) })
                     .flex()
@@ -245,14 +365,14 @@ impl AwccApp {
                     }))
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_base()
                             .text_color(if active { rgb(ACCENT_CYAN) } else { rgb(TEXT_MUTED) })
-                            .child(short),
+                            .child(glyph),
                     )
                     .child(
                         div()
                             .text_xs()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(if active { rgb(TEXT_BRIGHT) } else { rgb(TEXT_MUTED) })
                             .child(label),
                     ),
@@ -261,13 +381,12 @@ impl AwccApp {
         rail
     }
 
-    /// Thanh tiêu đề trên cùng với tên thiết bị & nút Performance Boost (F1).
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let is_boost = self.controller.backend.active_profile == ThermalProfile::FullSpeed;
         div()
             .w_full()
             .px_6()
-            .py_4()
+            .py_3()
             .bg(rgb(BG_PANEL))
             .border_b_1()
             .border_color(rgb(BORDER_DIM))
@@ -278,19 +397,27 @@ impl AwccApp {
             .child(
                 div()
                     .flex()
-                    .flex_col()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
                     .child(
                         div()
-                            .text_lg()
+                            .text_base()
                             .font_weight(gpui::FontWeight::BOLD)
                             .text_color(rgb(TEXT_BRIGHT))
                             .child("ALIENWARE COMMAND CENTER"),
                     )
                     .child(
                         div()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_DIM))
                             .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child("Dell Alienware x14 R2 • RTX 4060 • Linux Clean-Room"),
+                            .text_color(rgb(ACCENT_CYAN))
+                            .child("x14 R2 • RTX 4060"),
                     ),
             )
             .child(
@@ -301,6 +428,7 @@ impl AwccApp {
                     .rounded_md()
                     .cursor_pointer()
                     .bg(if is_boost { rgb(ACCENT_RED) } else { rgb(BG_CARD) })
+                    .hover(|s| s.bg(if is_boost { rgb(ACCENT_RED) } else { rgb(BG_CARD_HOVER) }))
                     .border_1()
                     .border_color(if is_boost { rgb(ACCENT_RED) } else { rgb(ACCENT_CYAN) })
                     .text_xs()
@@ -315,111 +443,157 @@ impl AwccApp {
                         this.set_profile(next, cx);
                     }))
                     .child(if is_boost {
-                        "● FULL SPEED ACTIVE (F1)"
+                        "● OVERDRIVE ACTIVE (F1)"
                     } else {
                         "⚡ PERFORMANCE BOOST (F1)"
                     }),
             )
     }
 
-    /// Thanh đo tiến trình (Gauge Bar) trực quan cho Telemetry.
-    fn render_gauge(label: &str, value_text: String, ratio: f32, color: u32) -> impl IntoElement {
-        let clamped = ratio.clamp(0.05, 1.0);
-        let fill_w = (clamped * 260.0).round();
-        div()
-            .p_3()
-            .rounded_lg()
-            .bg(rgb(BG_CARD))
-            .border_1()
-            .border_color(rgb(BORDER_DIM))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(TEXT_MUTED))
-                            .child(SharedString::from(label.to_string())),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(color))
-                            .child(value_text),
-                    ),
-            )
-            .child(
-                div()
-                    .w(px(260.0))
-                    .h(px(6.0))
-                    .rounded_sm()
-                    .bg(rgb(BG_ROOT))
-                    .child(div().w(px(fill_w)).h(px(6.0)).rounded_sm().bg(rgb(color))),
-            )
-    }
-
     fn render_dashboard(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let t = self.controller.backend.telemetry;
+        let glow = self.color_u32();
         let presets = [
-            (ThermalProfile::BatterySaver, "BATTERY", "Tiết kiệm điện", ACCENT_GREEN),
-            (ThermalProfile::Quiet, "QUIET", "Êm ái, ít ồn", ACCENT_BLUE),
-            (ThermalProfile::Balanced, "BALANCED", "Cân bằng chuẩn", ACCENT_CYAN),
-            (ThermalProfile::Performance, "PERFORMANCE", "Hiệu năng cao", ACCENT_PURPLE),
-            (ThermalProfile::FullSpeed, "OVERDRIVE", "Quạt 100% max", ACCENT_RED),
-            (ThermalProfile::Custom, "CUSTOM", "Fan Curve riêng", ACCENT_ORANGE),
+            (ThermalProfile::BatterySaver, "BATTERY", ACCENT_GREEN),
+            (ThermalProfile::Quiet, "QUIET", ACCENT_BLUE),
+            (ThermalProfile::Balanced, "BALANCED", ACCENT_CYAN),
+            (ThermalProfile::Performance, "PERFORMANCE", ACCENT_PURPLE),
+            (ThermalProfile::FullSpeed, "OVERDRIVE", ACCENT_RED),
+            (ThermalProfile::Custom, "CUSTOM", ACCENT_YELLOW),
         ];
 
         div()
             .flex()
-            .flex_row()
-            .gap_6()
+            .flex_col()
+            .gap_5()
+            // Hàng 1: Hero Device Stage + 4 Đồng hồ tròn Radial Gauges chuẩn AWCC 6.x
             .child(
-                // Cột trái: Preset Grid 3x2 chuẩn AWCC 6.x
                 div()
-                    .flex_1()
                     .flex()
-                    .flex_col()
+                    .flex_row()
                     .gap_4()
                     .child(
+                        // Hero Device Card với logo siêu nét & viền phát sáng theo màu AlienFX
                         div()
-                            .text_sm()
+                            .w(px(260.0))
+                            .h(px(178.0))
+                            .p_4()
+                            .rounded_lg()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(glow))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_between()
+                            .child(if let Some(ref p) = self.logo_path {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(img(p.clone()).w(px(88.0)).h(px(88.0)))
+                            } else {
+                                div()
+                                    .text_2xl()
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(glow))
+                                    .child("ALIENWARE")
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(gpui::FontWeight::BOLD)
+                                            .text_color(rgb(TEXT_BRIGHT))
+                                            .child("Alienware x14 R2"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(ACCENT_GREEN))
+                                            .child(format!(
+                                                "Battery {}% • {:?}",
+                                                t.battery_percent,
+                                                self.controller.backend.active_profile
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(render_radial_gauge(
+                        "CPU TEMP",
+                        format!("{}", t.cpu_temp_c),
+                        "°C",
+                        t.cpu_temp_c as f32 / 100.0,
+                        ACCENT_YELLOW,
+                    ))
+                    .child(render_radial_gauge(
+                        "GPU TEMP",
+                        format!("{}", t.gpu_temp_c),
+                        "°C",
+                        t.gpu_temp_c as f32 / 100.0,
+                        ACCENT_CYAN,
+                    ))
+                    .child(render_radial_gauge(
+                        "CPU FAN",
+                        format!("{}", t.cpu_fan_rpm),
+                        "RPM",
+                        t.cpu_fan_rpm as f32 / 5500.0,
+                        ACCENT_PURPLE,
+                    ))
+                    .child(render_radial_gauge(
+                        "GPU FAN",
+                        format!("{}", t.gpu_fan_rpm),
+                        "RPM",
+                        t.gpu_fan_rpm as f32 / 5500.0,
+                        ACCENT_BLUE,
+                    )),
+            )
+            // Hàng 2: Thanh Performance Presets ngang chuẩn AWCC 6.x
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_xs()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(ACCENT_CYAN))
+                            .text_color(rgb(TEXT_MUTED))
                             .child("PERFORMANCE PRESETS"),
                     )
                     .child(
                         div()
                             .flex()
                             .flex_row()
-                            .flex_wrap()
                             .gap_3()
-                            .children(presets.into_iter().map(|(prof, title, sub, accent)| {
+                            .children(presets.into_iter().map(|(prof, title, accent)| {
                                 let active = self.controller.backend.active_profile == prof;
                                 div()
                                     .id(SharedString::from(title))
-                                    .w(px(175.0))
-                                    .p_4()
+                                    .flex_1()
+                                    .py_4()
+                                    .px_3()
                                     .rounded_lg()
                                     .cursor_pointer()
                                     .bg(rgb(BG_CARD))
+                                    .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                                     .border_1()
                                     .border_color(if active { rgb(accent) } else { rgb(BORDER_DIM) })
-                                    .border_t_2()
+                                    .border_b_2()
                                     .flex()
                                     .flex_col()
+                                    .items_center()
                                     .gap_1()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.set_profile(prof, cx);
                                     }))
                                     .child(
                                         div()
-                                            .text_sm()
+                                            .text_xs()
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(if active {
                                                 rgb(accent)
@@ -432,59 +606,16 @@ impl AwccApp {
                                         div()
                                             .text_xs()
                                             .text_color(rgb(TEXT_MUTED))
-                                            .child(sub),
+                                            .child(prof.to_platform_profile()),
                                     )
                             })),
                     ),
             )
-            .child(
-                // Cột phải: Live Telemetry Gauges
-                div()
-                    .w(px(300.0))
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(rgb(ACCENT_CYAN))
-                            .child("LIVE TELEMETRY"),
-                    )
-                    .child(Self::render_gauge(
-                        "CPU TEMPERATURE",
-                        format!("{}°C", t.cpu_temp_c),
-                        t.cpu_temp_c as f32 / 100.0,
-                        ACCENT_ORANGE,
-                    ))
-                    .child(Self::render_gauge(
-                        "GPU TEMPERATURE (RTX 4060)",
-                        format!("{}°C", t.gpu_temp_c),
-                        t.gpu_temp_c as f32 / 100.0,
-                        ACCENT_CYAN,
-                    ))
-                    .child(Self::render_gauge(
-                        "CPU FAN SPEED",
-                        format!("{} RPM", t.cpu_fan_rpm),
-                        t.cpu_fan_rpm as f32 / 5500.0,
-                        ACCENT_PURPLE,
-                    ))
-                    .child(Self::render_gauge(
-                        "GPU FAN SPEED",
-                        format!("{} RPM", t.gpu_fan_rpm),
-                        t.gpu_fan_rpm as f32 / 5500.0,
-                        ACCENT_BLUE,
-                    ))
-                    .child(Self::render_gauge(
-                        "BATTERY CHARGE",
-                        format!("{}%", t.battery_percent),
-                        t.battery_percent as f32 / 100.0,
-                        ACCENT_GREEN,
-                    )),
-            )
     }
 
+    /// Tab Thermal: Đồ thị đường Fan Curve vẽ vector bằng `gpui::canvas` + bảng điểm.
     fn render_thermal(&self) -> impl IntoElement {
+        let pts = self.fan_curve.points().to_vec();
         div()
             .flex()
             .flex_col()
@@ -494,54 +625,85 @@ impl AwccApp {
                     .text_sm()
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(ACCENT_CYAN))
-                    .child("CUSTOM FAN CURVE (SAFETY OVERRIDE ≥ 95°C → 100%)"),
+                    .child("THERMAL FAN CURVE (VECTOR CHART • OVERHEAT SAFETY ≥ 95°C → 100%)"),
             )
             .child(
                 div()
-                    .p_6()
+                    .w_full()
+                    .h(px(260.0))
+                    .p_5()
                     .rounded_lg()
                     .bg(rgb(BG_CARD))
                     .border_1()
                     .border_color(rgb(BORDER_DIM))
+                    .child(
+                        canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let x0 = bounds.origin.x + px(24.0);
+                                let y0 = bounds.origin.y + px(16.0);
+                                let w = bounds.size.width - px(48.0);
+                                let h = bounds.size.height - px(32.0);
+
+                                // Lưới ngang 4 dòng
+                                for i in 0..=4 {
+                                    let gy = y0 + h * (i as f32 / 4.0);
+                                    let mut grid = PathBuilder::stroke(px(1.0));
+                                    grid.move_to(point(x0, gy));
+                                    grid.line_to(point(x0 + w, gy));
+                                    if let Ok(p) = grid.build() {
+                                        window.paint_path(p, rgb(BORDER_DIM));
+                                    }
+                                }
+
+                                // Đường nối Fan Curve màu Cyan #00FFFF
+                                let mut curve_path = PathBuilder::stroke(px(3.0));
+                                for (idx, pt) in pts.iter().enumerate() {
+                                    let tx = ((pt.temp_c as f32 - 30.0) / 70.0).clamp(0.0, 1.0);
+                                    let ty = 1.0 - (pt.speed_percent as f32 / 100.0);
+                                    let p = point(x0 + w * tx, y0 + h * ty);
+                                    if idx == 0 {
+                                        curve_path.move_to(p);
+                                    } else {
+                                        curve_path.line_to(p);
+                                    }
+                                }
+                                if let Ok(p) = curve_path.build() {
+                                    window.paint_path(p, rgb(ACCENT_CYAN));
+                                }
+                            },
+                        )
+                        .size_full(),
+                    ),
+            )
+            .child(
+                div()
                     .flex()
                     .flex_row()
-                    .items_end()
-                    .gap_6()
-                    .h(px(260.0))
+                    .gap_3()
                     .children(self.fan_curve.points().iter().map(|pt| {
-                        let bar_h = (pt.speed_percent as f32 * 1.6).max(16.0);
-                        let bar_color = if pt.temp_c >= 88 {
-                            ACCENT_RED
-                        } else if pt.temp_c >= 75 {
-                            ACCENT_ORANGE
-                        } else {
-                            ACCENT_CYAN
-                        };
                         div()
                             .flex_1()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(BG_CARD))
+                            .border_1()
+                            .border_color(rgb(BORDER_DIM))
                             .flex()
                             .flex_col()
                             .items_center()
-                            .gap_2()
                             .child(
                                 div()
-                                    .text_xs()
+                                    .text_sm()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(bar_color))
+                                    .text_color(rgb(ACCENT_CYAN))
                                     .child(format!("{}%", pt.speed_percent)),
-                            )
-                            .child(
-                                div()
-                                    .w(px(44.0))
-                                    .h(px(bar_h))
-                                    .rounded_t_md()
-                                    .bg(rgb(bar_color)),
                             )
                             .child(
                                 div()
                                     .text_xs()
                                     .text_color(rgb(TEXT_MUTED))
-                                    .child(format!("{}°C", pt.temp_c)),
+                                    .child(format!("@ {}°C", pt.temp_c)),
                             )
                     })),
             )
@@ -550,12 +712,13 @@ impl AwccApp {
     fn render_alienfx(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let color_now = self.color_u32();
         let presets = [
-            ("Alien Cyan", RgbColor::new(0, 229, 255), 0x00E5FFu32),
-            ("Neon Purple", RgbColor::new(179, 136, 255), 0xB388FFu32),
-            ("Matrix Green", RgbColor::new(0, 230, 118), 0x00E676u32),
-            ("Solar Orange", RgbColor::new(255, 145, 0), 0xFF9100u32),
-            ("Crimson Red", RgbColor::new(255, 23, 68), 0xFF1744u32),
+            ("Alien Cyan", RgbColor::new(0, 255, 255), ACCENT_CYAN),
+            ("AlienFX Pink", RgbColor::new(235, 0, 255), ACCENT_PURPLE),
+            ("Game Green", RgbColor::new(154, 199, 103), ACCENT_GREEN),
+            ("Solar Yellow", RgbColor::new(255, 230, 0), ACCENT_YELLOW),
+            ("Thermal Red", RgbColor::new(206, 17, 38), ACCENT_RED),
         ];
+        let keys_preview = ["W", "A", "S", "D", "UP", "DOWN", "LEFT", "RIGHT"];
 
         div()
             .flex()
@@ -566,43 +729,60 @@ impl AwccApp {
                     .text_sm()
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(ACCENT_CYAN))
-                    .child("ALIENFX LIGHTING STUDIO (USB HID 33-BYTE)"),
+                    .child("ALIENFX LIGHTING & PER-KEY RGB STUDIO"),
             )
             .child(
-                // Mô phỏng trực quan khu vực đèn phát sáng
                 div()
                     .p_5()
                     .rounded_lg()
                     .bg(rgb(BG_CARD))
-                    .border_2()
+                    .border_1()
                     .border_color(rgb(color_now))
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_MUTED))
+                            .child(format!(
+                                "PER-KEY CLUSTER PREVIEW • ACTIVE: {} • EFFECT: {:?}",
+                                self.selected_color.to_hex(),
+                                self.selected_effect
+                            )),
+                    )
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
+                            .flex_row()
+                            .gap_2()
+                            .children(keys_preview.into_iter().map(|k| {
+                                let key_col = self
+                                    .per_key
+                                    .keys
+                                    .get(k)
+                                    .map(|c| {
+                                        ((c.r as u32) << 16)
+                                            | ((c.g as u32) << 8)
+                                            | (c.b as u32)
+                                    })
+                                    .unwrap_or(color_now);
                                 div()
-                                    .text_base()
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(rgb(color_now))
-                                    .child(format!("ACTIVE COLOR: {}", self.selected_color.to_hex())),
-                            )
-                            .child(
-                                div()
+                                    .w(px(54.0))
+                                    .h(px(46.0))
+                                    .rounded_md()
+                                    .bg(rgb(BG_ROOT))
+                                    .border_1()
+                                    .border_color(rgb(key_col))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .text_xs()
-                                    .text_color(rgb(TEXT_MUTED))
-                                    .child(format!(
-                                        "Zone: {:?} • Effect: {:?} • Brightness: 100%",
-                                        self.selected_zone, self.selected_effect
-                                    )),
-                            ),
-                    )
-                    .child(div().w(px(56.0)).h(px(56.0)).rounded_full().bg(rgb(color_now))),
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(rgb(key_col))
+                                    .child(k)
+                            })),
+                    ),
             )
             .child(
                 div()
@@ -617,6 +797,7 @@ impl AwccApp {
                             .rounded_md()
                             .cursor_pointer()
                             .bg(rgb(BG_CARD))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .border_1()
                             .border_color(rgb(hex_u32))
                             .text_xs()
@@ -667,6 +848,7 @@ impl AwccApp {
                             .rounded_md()
                             .cursor_pointer()
                             .bg(rgb(BG_CARD))
+                            .hover(|s| s.bg(rgb(BG_CARD_HOVER)))
                             .border_1()
                             .border_color(if active { rgb(ACCENT_CYAN) } else { rgb(BORDER_DIM) })
                             .text_xs()
@@ -710,7 +892,13 @@ impl AwccApp {
                                     .text_color(rgb(ACCENT_CYAN))
                                     .child(format!("{:+} dB", db)),
                             )
-                            .child(div().w(px(36.0)).h(px(h)).rounded_t_sm().bg(rgb(ACCENT_PURPLE)))
+                            .child(
+                                div()
+                                    .w(px(36.0))
+                                    .h(px(h))
+                                    .rounded_t_sm()
+                                    .bg(rgb(ACCENT_PURPLE)),
+                            )
                             .child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(*label))
                     })),
             )
@@ -733,7 +921,7 @@ impl AwccApp {
                     .text_sm()
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(rgb(ACCENT_CYAN))
-                    .child("IN-GAME HUD OVERLAY (AWCC OVERLAY)"),
+                    .child("IN-GAME HUD OVERLAY"),
             )
             .child(
                 div()
@@ -806,7 +994,7 @@ impl AwccApp {
                     .text_sm()
                     .text_color(rgb(TEXT_MUTED))
                     .child(format!(
-                        "Preview: [CPU {}°C | GPU {}°C | FAN {} RPM | 144 FPS] • Vị trí: {:?} • Opacity: {}%",
+                        "Live HUD Preview: [CPU {}°C | GPU {}°C | FAN {} RPM | 144 FPS] • {:?} • Opacity {}%",
                         self.controller.backend.telemetry.cpu_temp_c,
                         self.controller.backend.telemetry.gpu_temp_c,
                         self.controller.backend.telemetry.cpu_fan_rpm,
@@ -917,7 +1105,7 @@ impl Render for AwccApp {
 
 fn main() {
     gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(1100.0), px(680.0)), cx);
+        let bounds = Bounds::centered(None, size(px(1140.0), px(660.0)), cx);
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
