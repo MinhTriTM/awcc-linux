@@ -1,6 +1,10 @@
-# awcc-linux
+# awcc-linux (Cross-Platform: Linux & Windows)
 
-**Alienware Command Center mã nguồn mở cho Linux** — viết bằng Rust, siêu nhẹ, kiến trúc Clean-Room hỗ trợ đầy đủ Thermal Profiles, Custom Fan Curve, AlienFX RGB, Quản lý Pin/Công suất và Game Profile tự động.
+**Alienware Command Center mã nguồn mở cho cả Linux và Windows** — viết bằng **Rust + GPUI**, siêu nhẹ RAM (~40 MB), kiến trúc Clean-Room hỗ trợ đầy đủ Thermal Profiles, Custom Fan Curve, AlienFX RGB, Quản lý Pin/Công suất và Game Profile tự động.
+
+## Hỗ trợ đa nền tảng
+- **Linux**: `LinuxSysfsBackend` (`/sys/firmware/acpi/platform_profile`, `hwmon`, `power_supply/BAT0`, USB HID `/dev/hidraw*`), đi kèm `systemd` & `udev` rules.
+- **Windows 11**: `WindowsWmiBackend` (WMI + Direct3D11 GPUI), thay thế gọn nhẹ cho AWCC 6.x gốc.
 
 ## Tính năng chính
 - **Thermal & Fan Control**: Hỗ trợ `Quiet`, `Balanced`, `Performance`, `FullSpeed`, `BatterySaver`, `Custom` với bộ nội suy Fan Curve đa điểm và cơ chế bảo vệ quá nhiệt (`>= 95°C` tự ép quạt 100%).

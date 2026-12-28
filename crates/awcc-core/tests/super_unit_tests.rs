@@ -3,7 +3,10 @@
 use awcc_core::alienfx::{
     AlienFxCommand, AlienFxEffect, AlienFxZone, RgbColor, HID_PACKET_LEN, HID_REPORT_ID,
 };
-use awcc_core::backend::{AwccController, HardwareBackend, LinuxSysfsBackend, MockBackend};
+use awcc_core::backend::{
+    current_platform, AwccController, HardwareBackend, LinuxSysfsBackend, MockBackend,
+    WindowsWmiBackend,
+};
 use awcc_core::error::AwccError;
 use awcc_core::power::{BatteryChargeMode, PowerConfig};
 use awcc_core::profiles::{GameProfile, ProfileStore};
@@ -289,4 +292,19 @@ fn mock_backend_controller_applies_alienfx_and_rejects_bad_fan() {
     ctrl.apply_alienfx(&fx).unwrap();
     assert_eq!(ctrl.backend.last_hid_packets.len(), 4);
     assert!(ctrl.backend.set_fan_speed_percent(101).is_err());
+}
+
+#[test]
+fn cross_platform_windows_wmi_backend_and_platform_detection() {
+    let plat = current_platform();
+    assert!(plat == "windows" || plat == "linux" || plat == "other");
+
+    let mut win_backend = WindowsWmiBackend::default();
+    win_backend
+        .set_thermal_profile(ThermalProfile::Performance)
+        .unwrap();
+    assert_eq!(win_backend.active_profile, ThermalProfile::Performance);
+    win_backend.set_fan_speed_percent(85).unwrap();
+    assert_eq!(win_backend.fan_speed_percent, 85);
+    assert!(win_backend.set_fan_speed_percent(105).is_err());
 }
