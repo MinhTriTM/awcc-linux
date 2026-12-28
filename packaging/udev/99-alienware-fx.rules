@@ -1,0 +1,4 @@
+# Cho phép người dùng không cần quyền root truy cập USB HID AlienFX RGB
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="187c", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTRS{idVendor}=="187c", MODE="0660", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0d62", MODE="0660", TAG+="uaccess"
