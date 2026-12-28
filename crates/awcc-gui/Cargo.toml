@@ -1,0 +1,10 @@
+[package]
+name = "awcc-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+awcc-core = { path = "../awcc-core" }
+gpui.workspace = true
+gpui_platform.workspace = true
